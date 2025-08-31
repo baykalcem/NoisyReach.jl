@@ -1,5 +1,5 @@
 ### A Pluto.jl notebook ###
-# v0.20.4
+# v0.20.17
 
 #> [frontmatter]
 #> title = "Edge Cloud Controllers"
@@ -15,7 +15,7 @@ using InteractiveUtils
 # This Pluto notebook uses @bind for interactivity. When running this notebook outside of Pluto, the following 'mock version' of @bind gives bound variables a default value (instead of an error).
 macro bind(def, element)
     #! format: off
-    quote
+    return quote
         local iv = try Base.loaded_modules[Base.PkgId(Base.UUID("6e696c72-6542-2067-7265-42206c756150"), "AbstractPlutoDingetjes")].Bonds.initial_value catch; b -> missing; end
         local el = $(esc(element))
         global $(esc(def)) = Core.applicable(Base.get, el) ? Base.get(el) : iv(el)
@@ -28,6 +28,7 @@ end
 # ╠═╡ show_logs = false
 begin
   import Pkg
+  Pkg.add("PlutoUI")
   Pkg.activate("..")
   Pkg.instantiate()
 
@@ -320,7 +321,7 @@ md"""
 
 # ╔═╡ Cell order:
 # ╟─78de028c-1eb1-4120-a3c5-455754ffa9fb
-# ╟─6d3ba880-d5f7-4cdf-83db-fd321031f867
+# ╠═6d3ba880-d5f7-4cdf-83db-fd321031f867
 # ╟─08bed08d-7ce8-4f07-b055-c1e5b9e33ade
 # ╟─cb10d46e-378a-4726-90ea-e1f4b4be796f
 # ╟─3cd33b19-87de-4280-8a5f-73f071c08c4b
