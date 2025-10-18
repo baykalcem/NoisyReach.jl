@@ -27,6 +27,42 @@ function gen_cr_pattern(p::Float64, max_miss::Int, H::Int, rng::AbstractRNG)
   return patt
 end
 
+function gen_decay_cr_pattern(p::Float64, max_miss::Int, H::Int, rng::AbstractRNG; p_end::Float64=0.2, decay_pow::Float64=1.0)
+  """Generate a constrained-random hit/miss pattern where the per-step call
+  probability decays from `p` at t=1 down toward `p_end` at t=H. The decay
+  shape is controlled by `decay_pow` (1.0 = linear, >1 convex, <1 concave).
+
+  - p: initial call probability at t=1
+  - p_end: minimum call probability (floor) at t=H
+  - decay_pow: power controlling the decay curve
+  - max_miss: maximum consecutive misses allowed (forces a hit)
+  """
+  @assert 0.0 <= p_end <= p <= 1.0 "p_end must be between 0 and p"
+  @assert decay_pow > 0.0 "decay_pow must be positive"
+
+  patt = Bool[]
+  miss_count = 0
+  for i in 1:H
+    if miss_count >= max_miss
+      push!(patt, true)
+      miss_count = 0
+      continue
+    end
+
+    # compute time-normalized t in [0,1]
+    τ = (i - 1) / (H - 1 > 0 ? (H - 1) : 1)
+    # decayed probability (interpolate between p and p_end using decay_pow)
+    p_t = p_end + (p - p_end) * (1.0 - τ^decay_pow)
+    # ensure numerical bounds
+    p_t = clamp(p_t, p_end, p)
+
+    hit = rand(rng) < p_t
+    push!(patt, hit)
+    miss_count = hit ? 0 : miss_count + 1
+  end
+  return patt
+end
+
 function run_modes_for_pattern(patt)
   finals = Dict(m => Float64[] for m in [:oracle, :all_cloud, :all_edge, :hybrid, :pattern])
   for t in 1:N
@@ -37,7 +73,7 @@ function run_modes_for_pattern(patt)
     _sys, Kmat = synthesize(sys, hd, Dc_e, Dc_c, α)
     x0 = fill(1000.0, size(_sys.A,1))
 
-    # oracle
+    # oracle, no delays
     K_oracle = K -> K_certain(K)
     x_o, _ = simulate(_sys, H, x0, K_oracle, Kmat)
     push!(finals[:oracle], norm(x_o[end]))
