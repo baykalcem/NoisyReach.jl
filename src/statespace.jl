@@ -82,6 +82,54 @@ function simulate_with_pattern(sys::StateSpace, H::Integer, x0::AbstractVector, 
   return x, u, cloud_calls
 end
 
+"""Simulate using a trigger function to decide cloud calls.
+trigger_fn should be a function (x, Kmat) -> Bool that returns true when
+the cloud should be called this step. The simulator enforces hold-on-miss
+semantics for the cloud channel (same as simulate_with_pattern).
+"""
+function simulate_with_trigger(sys::StateSpace, H::Integer, x0::AbstractVector, K, trigger_fn::Function, Kmat, args...)
+  x = Vector{Vector{Float64}}(undef, H + 1)
+  u = Vector{Vector{Float64}}(undef, H)
+  cloud_calls = Vector{Bool}(undef, H)
+
+  x[1] = x0
+  for k in 1:H
+    # determine whether to call cloud using the trigger function (doesn't advance any global pattern index)
+    call_flag = try
+      trigger_fn(x[k], Kmat)
+    catch err
+      rethrow(err)
+    end
+    cloud_calls[k] = call_flag
+
+    u_k = let
+      tmp = try
+        -K(Kmat, call_flag) * x[k]
+      catch err
+        # fallback for older generators that expect only Kmat
+        -K(Kmat) * x[k]
+      end
+      isa(tmp, AbstractVector) ? tmp : [tmp]
+    end
+
+    if any(ismissing.(u_k))
+      u[k] = k == 1 ? zeros(size(u_k)) : u[k-1]
+    else
+      # enforce hold for cloud channel if miss
+      if !call_flag && k > 1 && length(u_k) >= 2
+        u_k2 = copy(u_k)
+        u_k2[2] = u[k-1][2]
+        u[k] = u_k2
+      else
+        u[k] = u_k
+      end
+    end
+
+    x[k+1] = sys.A * x[k] + sys.B * u[k]
+  end
+  return x, u, cloud_calls
+end
+
 """Discretize continuous system and compute LQR K."""
 function synthesize(sys::StateSpace{Continuous}, h::Real)
   phi = ℯ^(h * sys.A)

@@ -148,6 +148,40 @@ function K_uncertain_with_pattern(K::AbstractMatrix, σ1::Real, σ2::Real, μ1::
   return K_uncertain_with_pattern_flag(K, σ1, σ2, μ1, μ2, call_flag)
 end
 
+"""should_call_cloud_controldiff(x, Kmat, θ; compare=:scalar, σ_edge=SIGMA_EDGE, μ_edge=0.0, rng=GLOBAL_RNG)
+
+Decide whether to call the cloud based on the difference between the edge's
+computed control and the nominal cloud control. Returns `true` when the
+absolute difference (or norm) exceeds threshold `θ`.
+
+- compare=:scalar compares the cloud-channel scalar (second channel) absolute diff
+- compare=:norm compares vector 2-norm of difference
+"""
+function should_call_cloud_controldiff(x::AbstractVector, Kmat::AbstractMatrix, θ::Real; compare::Symbol=:scalar, σ_edge::Real=0.0, μ_edge::Real=0.0)
+  # Nominal cloud control (deterministic)
+  K_nom = K_certain(Kmat)
+
+  # Edge-side control: sample edge multipliers for both rows using K_uncertain
+  # so we get the edge's view of both control channels (first=row for edge, second=row for cloud)
+  K_edge_sampled = K_uncertain(Kmat, σ_edge, σ_edge, μ_edge, μ_edge)
+  u_edge = -K_edge_sampled * x
+
+  # Nominal cloud control vector
+  u_cloud_nom = -K_nom * x
+
+  if compare == :scalar
+    # compare second channel (cloud channel)
+    # handle length > 1 vectors
+    idx = min(2, length(u_edge))
+    val = abs(u_edge[idx] - u_cloud_nom[idx])
+    return val > θ
+  elseif compare == :norm
+    return norm(u_edge - u_cloud_nom) > θ
+  else
+    error("Unknown compare mode: $compare")
+  end
+end
+
 """K_uncertain(K, σ1, σ2, μ1, μ2)
 Original two-row uncertain K generator.
 """
