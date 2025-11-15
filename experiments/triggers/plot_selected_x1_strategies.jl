@@ -26,6 +26,9 @@ const H = Int(round(1.5 / hd))
 const N = 500
 const P_CALL = 0.6
 const BASE_SEED = 70_000_000
+const BETA_PROB = 1.0
+const KAPPA_LOG = 0.02
+const LAMBDA_EXP = 0.20
 
 function gen_cr_pattern(p::Float64, max_miss::Union{Int, Nothing}, H::Int, rng::AbstractRNG)
   patt = Bool[]
@@ -111,6 +114,41 @@ function run_trigger_mode(theta::Float64, seed_offset::Int)
   return stats, summary
 end
 
+function adaptive_trigger_mode(label::String, prob_fn::Function, seed_offset::Int)
+  trajectories = zeros(N, H + 1)
+  rmse_vals = zeros(N)
+  for trial in 1:N
+    seed = BASE_SEED + seed_offset + trial
+    Random.seed!(seed)
+    step = Ref(0)
+    trigger_fn = (x, Km) -> begin
+      step[] += 1
+      d = abs(x[1] - x1_ideal[step[]])
+      p = clamp(prob_fn(d), 0.0, 1.0)
+      return rand() < p
+    end
+    x_traj, _, _ = NoisyReach.simulate_with_trigger(_sys, H, x0, pattern_K_wrapper, trigger_fn, Kmat)
+    x1_vals = [state[1] for state in x_traj]
+    trajectories[trial, :] = x1_vals
+    rmse_vals[trial] = sqrt(mean((x1_vals .- x1_ideal) .^ 2))
+  end
+  stats = (
+    mean = vec(mapslices_mean(trajectories)),
+    min = vec(minimum(trajectories; dims = 1)),
+    max = vec(maximum(trajectories; dims = 1)),
+  )
+  summary = (mean = mean(rmse_vals), std = std(rmse_vals), min = minimum(rmse_vals), max = maximum(rmse_vals))
+  return stats, summary
+end
+
+function logistic_prob(d)
+  return 1 / (1 + exp(-KAPPA_LOG * (d - BETA_PROB)))
+end
+
+function exponential_prob(d)
+  return 1 - exp(-LAMBDA_EXP * max(d - BETA_PROB, 0))
+end
+
 function run_hybrid_mode(seed_offset::Int)
   trajectories = zeros(N, H + 1)
   rmse_vals = zeros(N)
@@ -137,12 +175,19 @@ const MODES = [
   (name = "cr_p0.6_mm1", kind = :random, max_miss = 1, offset = 1_000.0),
   (name = "cr_p0.6_mm3", kind = :random, max_miss = 3, offset = 2_000.0),
   (name = "theta_1_6", kind = :trigger, theta = 1.6, offset = 3_000.0),
+  (name = @sprintf("logistic κ=%.3f", KAPPA_LOG), kind = :adaptive, sample = logistic_prob, offset = 3_500.0),
+  (name = @sprintf("exponential λ=%.3f", LAMBDA_EXP), kind = :adaptive, sample = exponential_prob, offset = 4_000.0),
 ]
 
 results = []
 for mode in MODES
-  stats, summary = mode.kind == :random ? run_random_mode(mode.name, mode.max_miss, round(Int, mode.offset)) :
-    run_trigger_mode(mode.theta, round(Int, mode.offset))
+  stats, summary = if mode.kind == :random
+      run_random_mode(mode.name, mode.max_miss, round(Int, mode.offset))
+    elseif mode.kind == :trigger
+      run_trigger_mode(mode.theta, round(Int, mode.offset))
+    else
+      adaptive_trigger_mode(mode.name, mode.sample, round(Int, mode.offset))
+    end
   push!(results, (name = mode.name, stats = stats, summary = summary))
   println(@sprintf("%s → mean RMSE=%.4f std=%.4f min=%.4f max=%.4f", mode.name, summary.mean, summary.std, summary.min, summary.max))
 end
@@ -151,7 +196,7 @@ hybrid_stats, hybrid_summary = run_hybrid_mode(4_000)
 println(@sprintf("Hybrid (edge+cloud) → mean RMSE=%.4f std=%.4f min=%.4f max=%.4f", hybrid_summary.mean,
   hybrid_summary.std, hybrid_summary.min, hybrid_summary.max))
 
-plt = plot(layout = (2, 2), size = (1200, 900))
+plt = plot(layout = (2, 3), size = (1600, 900))
 for (idx, entry) in enumerate(results)
   plot!(plt[idx], tvec, x1_ideal, label = "Ideal x₁", color = :forestgreen, linewidth = 2)
   plot!(plt[idx], tvec, entry.stats.mean, label = "Mean x₁", color = :blue, linewidth = 2, marker = :circle, markersize = 4, markerstrokewidth = 1)
